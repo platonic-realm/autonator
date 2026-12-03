@@ -90,7 +90,7 @@ python scripts/tool_reference.py      # after changing a tool's signature or doc
 
 - `main`: the raw server: generic tools, the instruction file, the standards, the preview renderer and tests,
   with nothing specific to any dataset.
-- `lab`: `main` plus what was built while annotating a lab's datasets (corneal flatmounts, glomerular basement
+- `bozeklab`: `main` plus what was built while annotating the Bozek lab's datasets (corneal flatmounts, glomerular basement
   membrane, mitochondrial cristae, cell tracking, H&E nuclei and tumour regions): dataset tools, recipes, briefs
   and reports, and the paper. Data, models and results are not in git.
 

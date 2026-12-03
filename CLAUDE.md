@@ -27,6 +27,6 @@ that *annotates* data with the server are in `docs/instructions.md`, not here.
   imported where used.
 - A tool's docstring is what the annotating agent reads: say what it does, every parameter's meaning and units,
   and what it returns. Keep tool names and signatures stable; they are the interface.
-- The server knows no biology: no dataset- or tissue-specific code on `main` (that belongs on the `lab` branch).
+- The server knows no biology: no dataset- or tissue-specific code on `main` (that belongs on the `bozeklab` branch).
 - No site-specific paths, host names or secrets in the code; use arguments or environment variables with
   documented defaults.
