@@ -22,14 +22,15 @@ List annotation tasks with their image shapes and classes.
 ### `create_task`
 
 ```
-create_task(name: str, image: str, axes: str, pixel_size: list[float], unit: str = 'nm', key: str | None = None, classes: dict[str, int] | None = None, critic_views: list[str] | None = None, notes: str = '') -> str
+create_task(name: str, image: str, axes: str, pixel_size: list[float], unit: str = 'nm', key: str | None = None, classes: dict[str, int] | None = None, critic_views: list[str] | None = None, notes: str = '', dataset: str | None = None) -> str
 ```
 
 Create a task for one image (2D or 3D). image: path on the server of a zarr array/group, tif/tiff,
 png/jpg or npy/npz file (key selects an array in a zarr group or npz). axes: letters of the stored array
 from z, y, x, c (channels), e.g. "zyx", "yx", "yxc". pixel_size: per spatial axis in axes order.
 classes: {name: value}, values 1..65535 (0 is background). critic_views: planes critics see ("xy",
-optionally "xz", "yz"). Labels start empty.
+optionally "xz", "yz"). dataset: the dataset (made with dataset_create) the task belongs to; its edits and
+exports are then stamped with the dataset's toolset version. Labels start empty.
 
 ### `task_info`
 
@@ -37,7 +38,7 @@ optionally "xz", "yz"). Labels start empty.
 task_info(task: str) -> str
 ```
 
-Shape, pixel size, classes, notes, edit count and settings of a task.
+Shape, pixel size, classes, notes, dataset, edit count and settings of a task.
 
 ### `set_classes`
 
@@ -241,7 +242,8 @@ export_labels(task: str, path: str, region: list[list[int]] | None = None, layer
 ```
 
 Write labels (whole task, or a box [[start, stop] per spatial axis]) to path in npy, tif or zarr. The
-agent converts these to the user's format itself.
+agent converts these to the user's format itself. Writes the provenance (dataset, toolset, tool, task, layer,
+newest edit, box) next to it as <path>.provenance.json, and also into the attributes of a zarr export.
 
 ### `export_objects`
 
@@ -252,7 +254,8 @@ export_objects(task: str, folder: str, class_map: dict[str, int], objects: list[
 One npz per object (key "labels": the semantic labels in the object's box, values remapped with class_map
 {class name: value}, other classes 0; key "start": the box start in task voxels plus `origin`, e.g. the
 task's position in a larger volume). With background_outside_object, labels farther than margin from the
-object are cleared (so neighbouring objects do not leak in). The agent renames or converts these files into
+object are cleared (so neighbouring objects do not leak in). Each npz also holds key "provenance": a JSON
+string with dataset, toolset, tool, task and newest edit. The agent renames or converts these files into
 the user's format. Runs synchronously; fine for hundreds of objects of moderate size.
 
 ## drawing
@@ -471,8 +474,8 @@ shape_save(task: str, shape: int, path: str, step: float = 2.0) -> str
 ```
 
 Write the shape as JSON to `path`: {"kind", "axis", "index", "points": control points, "curve": the drawn
-curve sampled every `step` px}, [row, col] in absolute voxels. Converting to a dataset's own format (e.g.
-LabelMe, which uses [x, y]) is the caller's job.
+curve sampled every `step` px, "provenance": dataset, toolset, tool and task}, [row, col] in absolute voxels.
+Converting to a dataset's own format (e.g. LabelMe, which uses [x, y]) is the caller's job.
 
 ## learning
 
@@ -599,14 +602,17 @@ Recipes: pipelines the agent saves as new tools (compositions of existing tools,
 ### `save_recipe`
 
 ```
-save_recipe(name: str, description: str, steps: list[dict], params: dict[str, dict] | None = None, family: str = '') -> str
+save_recipe(name: str, description: str, steps: list[dict], params: dict[str, dict] | None = None, family: str = '', dataset: str | None = None) -> str
 ```
 
 Save a working pipeline as a new tool named recipe_<name>. steps: [{"tool": existing tool name, "args":
 {...}, "wait": true for background jobs (train_model, apply_model) to finish before the next step}].
 Arguments may refer to parameters as "{param}". params: {param: {"description", "default", "required"}}.
-family: the image family it is meant for (e.g. "EM", "H&E"). Recipes can only call existing tools. The tool
-persists across restarts; run it directly or with run_recipe.
+family: the image family it is meant for (e.g. "EM", "H&E"). dataset: the dataset it is made for (it then
+belongs to that dataset's toolset only); None: available to every dataset, part of each one's toolset.
+Saving or changing a recipe changes the toolsets it belongs to: the next edit there cuts a new version.
+Recipes can only call existing tools. The tool persists across restarts; run it directly or with
+run_recipe.
 
 ### `remove_recipe`
 
@@ -619,10 +625,12 @@ Retire a recipe (its file is moved to _recipes/retired/).
 ### `list_recipes`
 
 ```
-list_recipes(family: str | None = None) -> str
+list_recipes(family: str | None = None, dataset: str | None = None) -> str
 ```
 
 Saved recipes with their parameters (for clients that do not refresh their tool list, use run_recipe).
+family: only this image family; dataset: only recipes available to this dataset (its own and those of no
+dataset).
 
 ### `run_recipe`
 
@@ -631,3 +639,93 @@ run_recipe(name: str, args: dict | None = None) -> str
 ```
 
 Run a saved recipe by name (same as calling recipe_<name>).
+
+## datasets
+
+Datasets and toolsets: group the tasks of one dataset, version the tools that annotate it (immutable toolsets
+v1, v2, ... with hashes of recipes, code tools and models, and key parameters), and record each delivered release
+with the toolset that made it. Every edit and export of a task in a dataset is stamped with {dataset, toolset,
+tool}; when the tools changed since the newest toolset, the next edit or export first cuts a new version with the
+note "auto: <what changed>", so nothing is ever stamped with an out-of-date toolset.
+
+### `dataset_create`
+
+```
+dataset_create(name: str, description: str = '', tasks: list[str] | None = None) -> str
+```
+
+Create a dataset: a named group of tasks annotated with the same tools, best named as its output folder
+(e.g. "histo-miner"). description: one line on what it is. tasks: existing tasks to attach now (a task
+belongs to at most one dataset; new tasks join with create_task(dataset=...)). Cuts toolset v1 from the
+current recipes, code tools, the tasks' models and parameters. Returns the dataset and its toolset.
+
+### `list_datasets`
+
+```
+list_datasets() -> str
+```
+
+Datasets with their tasks, newest toolset, releases, and changes not yet in a toolset (the next edit or
+export cuts a version for them).
+
+### `dataset_attach`
+
+```
+dataset_attach(dataset: str, tasks: list[str], move: bool = False) -> str
+```
+
+Put existing tasks into a dataset. A task belongs to at most one dataset: move=True takes it out of the
+one it is in; without it, such a task is an error. Its models join the dataset's toolset (the next edit
+cuts a new version). Earlier edits keep the stamp they were made with.
+
+### `dataset_params`
+
+```
+dataset_params(dataset: str, params: dict, replace: bool = False) -> str
+```
+
+Record the key parameters of the dataset's method, free-form (e.g. {"threshold": 0.45, "snap_reach": 12,
+"model": "gbm_unet"}). Merged into those recorded before; replace=True replaces them all. They are part of
+the toolset: the next edit or export cuts a new version. Returns the parameters now recorded.
+
+### `toolset_cut`
+
+```
+toolset_cut(dataset: str, note: str) -> str
+```
+
+Cut a new toolset version now, from the current state: server version and commit, instruction-file
+version, recipes and code tools available to the dataset (sha256 of each definition), models of its tasks
+(sha256 of the weights) and parameters. note: why (e.g. "method frozen for the blind check"). If nothing
+changed since the newest version, no version is made and that one is returned. Toolsets never change once
+cut.
+
+### `toolset_show`
+
+```
+toolset_show(dataset: str, version: int | None = None) -> str
+```
+
+One toolset as JSON (default the newest): version, parent, date, note, server, instructions, recipes,
+code_tools, models (name -> sha256) and params.
+
+### `toolset_diff`
+
+```
+toolset_diff(dataset: str, a: int | None = None, b: int | None = None) -> str
+```
+
+What changed from toolset version a to version b (default: b the newest, a the one before it): server
+and instruction versions (old, new); recipes, code tools, models and parameters added, removed or changed.
+Returns a summary line and the changes as JSON.
+
+### `release_record`
+
+```
+release_record(dataset: str, version: int, path: str, note: str = '') -> str
+```
+
+Register a delivered release (docs/standards/versioning.md): version N of the release, path of its
+folder (<dataset name>/v<N>/, made first), note (what it is). Records the toolset in force (cutting one
+first if the tools changed) and writes it into the release's version.json as "toolset": {"dataset",
+"version"} (version.json is created if missing; its other fields are kept). A release is recorded once.

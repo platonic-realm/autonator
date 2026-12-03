@@ -33,8 +33,14 @@ uv run autonator-server --root /path/to/tasks --port 8765
 ```
 
 `--root` (or `AUTONATOR_ROOT`) is the tasks folder: one subfolder per task (labels, edits for undo, shapes,
-critic rounds, trained models), `_recipes/` for saved recipes and `_log/` for the activity log the web view
-shows. It persists across restarts; restart the server on the same root to continue.
+critic rounds, trained models), `_recipes/` for saved recipes, `_datasets/` for datasets with their toolsets
+and releases, and `_log/` for the activity log the web view shows. It persists across restarts; restart the
+server on the same root to continue.
+
+Toolsets record the server's git commit, read from the checkout the server runs from. When the code is copied
+without `.git`, set `AUTONATOR_COMMIT` to the commit it was copied from; a deployment that gives the agent an
+instruction file other than the one shipped with the server names its version in
+`AUTONATOR_INSTRUCTIONS_VERSION` (default: the server's version).
 
 To keep it running on a workstation, start it under any process supervisor you already use (a systemd user
 service, `tmux`, `nohup`); no container is needed.

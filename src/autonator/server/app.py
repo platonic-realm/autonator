@@ -14,7 +14,7 @@ import socket
 from pathlib import Path
 
 # importing the tool modules registers their tools and routes on the server
-from autonator.server import critics, drawing, labels, learning, recipes, segmentation, tasks, web  # noqa: F401
+from autonator.server import critics, datasets, drawing, labels, learning, recipes, segmentation, tasks, web  # noqa: F401
 from autonator.server.core import configure, mcp
 
 

@@ -10,7 +10,9 @@ example box may contain unlabelled objects); the ignore value is excluded as wel
 """
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -157,8 +159,11 @@ def predict(head: Head, plane: np.ndarray, context: np.ndarray | None = None) ->
 
 
 def save(head: Head, path, meta: dict):
+    # written aside and renamed: toolsets hash the weights, and must never see half a file
+    tmp = Path(f"{path}.tmp")
     torch.save({"state": head.state_dict(), "n_out": head.net[-1].out_channels, "n_ctx": head.n_ctx,
-                "width": head.net[0].out_channels, "meta": meta}, path)
+                "width": head.net[0].out_channels, "meta": meta}, tmp)
+    os.replace(tmp, path)
 
 
 def load(path) -> tuple[Head, dict]:

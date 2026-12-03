@@ -1,4 +1,5 @@
-"""Read-only web view: tasks with critic scores, a plane viewer, the activity log and critic rounds."""
+"""Read-only web view: tasks with critic scores, a plane viewer, datasets with their toolsets and releases, the
+activity log (filtered by dataset, toolset and tool) and critic rounds."""
 from __future__ import annotations
 
 import html
@@ -9,6 +10,7 @@ from pathlib import Path
 from starlette.responses import HTMLResponse, Response
 
 from autonator import render
+from autonator.datasets import diff, summary
 from autonator.server.core import STATE, get_task, mcp, store, view_image
 from autonator.server.critics import round_summary
 
@@ -17,7 +19,8 @@ def _page(title, body):
     return HTMLResponse(f"""<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(title)}</title>
 <style>body{{font-family:sans-serif;margin:16px;max-width:1500px}} td,th{{padding:3px 8px;vertical-align:top;
 border-bottom:1px solid #ddd;font-size:13px}} img{{max-width:100%}} pre{{white-space:pre-wrap;margin:0}}
-a{{color:#035}}</style></head><body><p><a href="/">tasks</a> · <a href="/log">activity log</a></p>{body}</body></html>""")
+a{{color:#035}}</style></head><body><p><a href="/">tasks</a> · <a href="/datasets">datasets</a> ·
+<a href="/log">activity log</a></p>{body}</body></html>""")
 
 
 @mcp.custom_route("/", methods=["GET"])
@@ -25,11 +28,21 @@ async def web_index(request):
     rows = []
     for n in store().names():
         t = get_task(n)
-        rows.append(f"<tr><td><a href='/task/{n}'>{n}</a></td><td>{dict(zip(t.spatial, t.shape))}</td>"
+        rows.append(f"<tr><td><a href='/task/{n}'>{n}</a></td><td>{_dataset_link(t.spec.dataset)}</td>"
+                    f"<td>{dict(zip(t.spatial, t.shape))}</td>"
                     f"<td>{html.escape(json.dumps(t.spec.classes))}</td><td>{len(t.edits())}</td>"
                     f"<td><pre>{html.escape(round_summary(n))}</pre></td></tr>")
-    return _page("autonator", "<h2>Tasks</h2><table><tr><th>task</th><th>shape</th><th>classes</th><th>edits</th>"
-                 "<th>critic rounds</th></tr>" + "".join(rows) + "</table>")
+    return _page("autonator", "<h2>Tasks</h2><table><tr><th>task</th><th>dataset</th><th>shape</th><th>classes</th>"
+                 "<th>edits</th><th>critic rounds</th></tr>" + "".join(rows) + "</table>")
+
+
+def _dataset_link(name: str | None) -> str:
+    return f"<a href='/dataset/{html.escape(name)}'>{html.escape(name)}</a>" if name else ""
+
+
+def _stamp(e: dict) -> str:
+    p = e.get("provenance") or {}
+    return f"v{p['toolset']} {html.escape(p.get('tool') or '')}" if p.get("toolset") else html.escape(p.get("tool") or "")
 
 
 @mcp.custom_route("/task/{name}", methods=["GET"])
@@ -51,14 +64,16 @@ async def web_task(request):
             f"layers <select name=layers>{''.join(f'<option {'selected' if name == layers else ''}>{name}</option>' for name in ['semantic','instances','both','none'])}</select> "
             f"<button>show</button></form>")
     eds = "".join(f"<tr><td>{e['edit']}</td><td>{e['mode']}</td><td>{e['value']}</td><td>{e['changed_voxels']}</td>"
-                  f"<td>{html.escape(str(e['box']))}</td><td>{html.escape(e['note'])}</td><td>{'undone' if e.get('undone') else ''}</td></tr>"
+                  f"<td>{html.escape(str(e['box']))}</td><td>{html.escape(e['note'])}</td><td>{_stamp(e)}</td>"
+                  f"<td>{'undone' if e.get('undone') else ''}</td></tr>"
                   for e in t.edits()[-50:][::-1])
     rounds = "".join(f"<li><a href='/critics/{n}/{int(rd.name.split('_')[1])}'>{rd.name}</a></li>"
                      for rd in sorted((t.root / 'critics').glob('round_*'))) if (t.root / "critics").exists() else ""
-    return _page(n, f"<h2>{n}</h2><p>{html.escape(t.spec.notes)}</p>{form}<img src='{src}'>"
+    member = f"<p>dataset {_dataset_link(t.spec.dataset)}</p>" if t.spec.dataset else ""
+    return _page(n, f"<h2>{n}</h2>{member}<p>{html.escape(t.spec.notes)}</p>{form}<img src='{src}'>"
                  f"<h3>Critic rounds</h3><pre>{html.escape(round_summary(n))}</pre><ul>{rounds}</ul>"
                  f"<h3>Last edits</h3><table><tr><th>#</th><th>mode</th><th>value</th><th>voxels</th><th>box</th>"
-                 f"<th>note</th><th></th></tr>{eds}</table>")
+                 f"<th>note</th><th>toolset, tool</th><th></th></tr>{eds}</table>")
 
 
 @mcp.custom_route("/render", methods=["GET"])
@@ -72,17 +87,73 @@ async def web_render(request):
     return Response(render.jpeg(im), media_type="image/jpeg")
 
 
+@mcp.custom_route("/datasets", methods=["GET"])
+async def web_datasets(request):
+    ds = store().datasets
+    rows = []
+    for name in ds.names():
+        info, pending = ds.info(name), ds.pending(name)
+        rows.append(f"<tr><td>{_dataset_link(name)}</td><td>{html.escape(info['description'])}</td>"
+                    f"<td>{len(info['tasks'])}</td><td>v{ds.latest(name)}</td><td>{len(ds.releases(name))}</td>"
+                    f"<td>{html.escape(summary(pending)) if pending else ''}</td></tr>")
+    return _page("datasets", "<h2>Datasets</h2><table><tr><th>dataset</th><th>description</th><th>tasks</th>"
+                 "<th>toolset</th><th>releases</th><th>changes not yet cut</th></tr>" + "".join(rows) + "</table>")
+
+
+@mcp.custom_route("/dataset/{name}", methods=["GET"])
+async def web_dataset(request):
+    ds = store().datasets
+    name = request.path_params["name"]
+    info = ds.info(name)
+    e = html.escape
+    tasks = "".join(f"<li><a href='/task/{e(t)}'>{e(t)}</a></li>" for t in info["tasks"])
+    toolsets, previous = [], {}
+    for v in ds.versions(name):
+        ts = ds.toolset(name, v)
+        changes = diff(previous, ts)
+        toolsets.append(f"<tr><td>v{v}</td><td>{e(ts['created'])}</td><td>{e(ts['note'])}</td>"
+                        f"<td>{e(summary(changes))}</td><td><a href='/log?dataset={e(name)}&toolset={v}'>calls</a>"
+                        f"</td><td><details><summary>contents</summary><pre>{e(json.dumps(ts, indent=1))}</pre>"
+                        f"</details></td></tr>")
+        previous = ts
+    releases = "".join(f"<tr><td>v{r['version']}</td><td>v{r['toolset']}</td><td>{e(r['path'])}</td>"
+                       f"<td>{e(r['note'])}</td><td>{e(r['recorded'])}</td></tr>" for r in ds.releases(name))
+    pending = ds.pending(name)
+    return _page(name, f"<h2>{e(name)}</h2><p>{e(info['description'])}</p>"
+                 f"<p>parameters <code>{e(json.dumps(info.get('params', {})))}</code></p>"
+                 + (f"<p>changes not yet cut (the next edit cuts them): {e(summary(pending))}</p>" if pending else "")
+                 + "<h3>Toolsets</h3><table><tr><th>version</th><th>cut</th><th>note</th><th>changes from previous</th>"
+                 f"<th></th><th></th></tr>{''.join(toolsets[::-1])}</table>"
+                 "<h3>Releases</h3><table><tr><th>release</th><th>toolset</th><th>path</th><th>note</th>"
+                 f"<th>recorded</th></tr>{releases}</table><h3>Tasks</h3><ul>{tasks}</ul>")
+
+
+def _log_filter(q) -> dict:
+    """The log filters given in the query: dataset, toolset (a number) and tool."""
+    f = {k: q.get(k) for k in ("dataset", "tool") if q.get(k)}
+    toolset = str(q.get("toolset") or "").strip().removeprefix("v")
+    if toolset.isdigit():  # anything else is no filter, not an error page
+        f["toolset"] = int(toolset)
+    return f
+
+
 @mcp.custom_route("/log", methods=["GET"])
 async def web_log(request):
+    q = request.query_params
     p = STATE.log_dir / "calls.jsonl"
-    recs = [json.loads(x) for x in p.read_text().splitlines()][-int(request.query_params.get("n", 100)):] if p.exists() else []
+    wanted = _log_filter(q)
+    recs = [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    recs = [r for r in recs if all(r.get(k) == v for k, v in wanted.items())][-int(q.get("n", 100)):]
+    form = ("<form>" + "".join(f"{k} <input name={k} value='{html.escape(str(wanted.get(k, '')))}' style='width:140px'> "
+                               for k in ("dataset", "toolset", "tool")) + "<button>filter</button></form>")
     rows = []
     for r in recs[::-1]:
         ims = "".join(f"<a href='/logimg/{i}'><img src='/logimg/{i}' style='max-height:160px'></a> " for i in r.get("images", []))
         rows.append(f"<tr><td>{r['id']}</td><td>{time.strftime('%H:%M:%S', time.localtime(r['time']))}</td>"
-                    f"<td><b>{r['tool']}</b><pre>{html.escape(json.dumps(r['args'])[:800])}</pre></td>"
+                    f"<td><b>{r['tool']}</b> {_dataset_link(r.get('dataset'))}"
+                    f"{' v' + str(r['toolset']) if r.get('toolset') else ''}<pre>{html.escape(json.dumps(r['args'])[:800])}</pre></td>"
                     f"<td>{r['seconds']} s</td><td><pre>{html.escape(r.get('error') or r.get('text', '')[:1200])}</pre>{ims}</td></tr>")
-    return _page("log", "<h2>Activity log</h2><table>" + "".join(rows) + "</table>")
+    return _page("log", "<h2>Activity log</h2>" + form + "<table>" + "".join(rows) + "</table>")
 
 
 @mcp.custom_route("/logimg/{name}", methods=["GET"])

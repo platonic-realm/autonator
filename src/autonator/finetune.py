@@ -10,7 +10,9 @@ noise augmentation; loss = cross-entropy + soft Dice, only where `valid`.
 from __future__ import annotations
 
 import math
+import os
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -223,8 +225,10 @@ def predict(model, stack: np.ndarray, i: int) -> np.ndarray:
 def save(model, path, meta):
     state = {k: v for k, v in model.state_dict().items() if not (k.startswith("enc.") and "lora" not in k
                                                                  and not k.endswith((".a", ".b")))}
+    tmp = Path(f"{path}.tmp")  # renamed when complete: toolsets hash the weights
     torch.save({"kind": "sam_lora" if isinstance(model, SamLora) else "unet", "n_out": _n_out(model),
-                "n_ctx": model.n_ctx, "state": state, "meta": meta}, path)
+                "n_ctx": model.n_ctx, "state": state, "meta": meta}, tmp)
+    os.replace(tmp, path)
 
 
 def _n_out(model):

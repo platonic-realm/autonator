@@ -6,6 +6,7 @@ A task lives in <root>/<name>/:
   objects.json     {instance id: class name}
   edits/           one npz per edit with the previous content of the touched box (for undo)
   critics/         rubric, samples, scores
+Every edit record carries its provenance {dataset, toolset, tool} (see datasets.py).
 The server knows no biology: classes are names with integer values, chosen by the agent.
 """
 from __future__ import annotations
@@ -18,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 import zarr
+
+from autonator.datasets import Datasets, now, unstamped
 
 SPATIAL = "zyx"
 
@@ -33,6 +36,7 @@ class TaskSpec:
     classes: dict[str, int] = field(default_factory=dict)
     critic_views: list[str] = field(default_factory=lambda: ["xy"])
     notes: str = ""
+    dataset: str | None = None      # the dataset the task belongs to (None for tasks made before datasets)
 
 
 def open_array(path: str, key: str | None):
@@ -60,6 +64,7 @@ class Task:
         self.root = root
         self.spec = TaskSpec(**json.loads((root / "task.json").read_text()))
         self.lock = threading.RLock()
+        self.datasets: Datasets | None = None  # set by the Store, so edits can be stamped with the dataset's toolset
         self._img = open_array(self.spec.image, self.spec.key)
         if len(self._img.shape) != len(self.spec.axes):
             raise ValueError(f"axes {self.spec.axes} do not match array shape {self._img.shape}")
@@ -121,11 +126,27 @@ class Task:
     def save_spec(self):
         (self.root / "task.json").write_text(json.dumps(asdict(self.spec), indent=1))
 
+    def provenance(self) -> dict:
+        """{dataset, toolset, tool} for an edit or export of this task; cuts a new toolset first when the
+        dataset's tools changed since the newest one."""
+        if self.datasets is None or self.spec.dataset is None:
+            return unstamped()
+        return self.datasets.stamp(self.spec.dataset)
+
+    def export_provenance(self, layer: str) -> dict:
+        """What an export says about where its labels came from: the stamp, the task, the layer and the newest
+        edit in force, so the exported state can be found again in the edit history."""
+        live = [e["edit"] for e in self.edits() if not e.get("undone")]
+        return {**self.provenance(), "task": self.spec.name, "layer": layer, "last_edit": max(live, default=None),
+                "exported": now()}
+
     def apply(self, layer: str, box: tuple[slice, ...], mask: np.ndarray, value: int, mode: str, note: str,
-              only_where: int | None = None, values: np.ndarray | None = None) -> dict:
+              only_where: int | None = None, values: np.ndarray | None = None, source: dict | None = None) -> dict:
         """Write `value` (or per-voxel `values`) where mask is true inside box. mode: "paint" (overwrite), "fill"
-        (only empty voxels), "erase" (set to 0). Saves the previous content for undo; returns the edit record."""
+        (only empty voxels), "erase" (set to 0). source: where the mask came from (candidate, shape, file), kept in
+        the record. Saves the previous content for undo; returns the edit record, stamped with its provenance."""
         arr = self.semantic if layer == "semantic" else self.instances
+        provenance = self.provenance()  # before the lock: it may cut a toolset (hashing models)
         with self.lock:
             old = np.asarray(arr[box])
             new = old.copy()
@@ -151,12 +172,16 @@ class Task:
                                 ints=np.array([isinstance(s, int) for s in box]))
             rec = {"edit": n, "layer": layer, "mode": mode, "value": value, "changed_voxels": changed,
                    "box": [[_i(s.start), _i(s.stop)] if isinstance(s, slice) else int(s) for s in box], "note": note,
-                   "time": time.time()}
+                   "time": time.time(), "provenance": provenance}
+            if source:
+                rec["source"] = source
             (ed / f"{n:06d}.json").write_text(json.dumps(rec))
             arr[box] = new
         return rec
 
     def undo(self, n: int) -> dict:
+        # an undo changes labels too, so it is stamped like an edit (the record keeps its own stamp as well)
+        provenance = self.provenance()
         with self.lock:
             ed = self.root / "edits"
             rec = json.loads((ed / f"{n:06d}.json").read_text())
@@ -171,6 +196,7 @@ class Task:
             arr = self.semantic if rec["layer"] == "semantic" else self.instances
             arr[box] = z["old"]
             rec["undone"] = True
+            rec["undone_by"] = provenance
             (ed / f"{n:06d}.json").write_text(json.dumps(rec))
         return rec
 
@@ -197,24 +223,51 @@ class Store:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, Task] = {}
+        self.datasets = Datasets(root)
 
     def create(self, spec: TaskSpec) -> Task:
         d = self.root / spec.name
         if (d / "task.json").exists():
             raise ValueError(f"task {spec.name} exists")
+        if spec.dataset is not None:
+            self.datasets.info(spec.dataset)  # fail before anything is written
         d.mkdir(parents=True)
         (d / "task.json").write_text(json.dumps(asdict(spec), indent=1))
         try:
-            return self.get(spec.name)
+            t = self.get(spec.name)
         except Exception:
             (d / "task.json").unlink()
             raise
+        if spec.dataset is not None:
+            self.datasets.add_task(spec.dataset, spec.name)
+        return t
+
+    def set_dataset(self, name: str, dataset: str | None, move: bool = False) -> str | None:
+        """Put task `name` into `dataset` (None: into none). A task belongs to at most one dataset: moving it
+        out of another needs move=True. Returns the dataset it was in."""
+        t = self.get(name)
+        old = t.spec.dataset
+        if old == dataset:
+            return old
+        if dataset is not None:
+            self.datasets.info(dataset)
+        if old is not None and dataset is not None and not move:
+            raise ValueError(f"task {name} belongs to dataset {old}; pass move=True to move it to {dataset}")
+        if old is not None:
+            self.datasets.remove_task(old, name)
+        if dataset is not None:
+            self.datasets.add_task(dataset, name)
+        t.spec.dataset = dataset
+        t.save_spec()
+        return old
 
     def get(self, name: str) -> Task:
         if name not in self._tasks:
             if not (self.root / name / "task.json").exists():
                 raise ValueError(f"no task {name}; tasks: {self.names()}")
-            self._tasks[name] = Task(self.root / name)
+            t = Task(self.root / name)
+            t.datasets = self.datasets
+            self._tasks[name] = t
         return self._tasks[name]
 
     def names(self) -> list[str]:

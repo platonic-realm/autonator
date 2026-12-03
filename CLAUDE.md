@@ -4,11 +4,12 @@ These notes are for any coding assistant (and any person) changing the code. The
 that *annotates* data with the server are in `docs/instructions.md`, not here.
 
 ## Layout
-- `src/autonator/`: library modules without MCP: `store` (tasks, label layers, edits, undo), `render`
-  (views), `shapes` (editable shapes), `models` (segmentation backends, imported lazily), `learn`, `finetune`.
+- `src/autonator/`: library modules without MCP: `store` (tasks, label layers, edits, undo), `datasets`
+  (datasets, toolset versions, provenance stamps, releases), `render` (views), `shapes` (editable shapes),
+  `models` (segmentation backends, imported lazily), `learn`, `finetune`.
 - `src/autonator/server/`: the MCP layer. `core` holds the server object, state, the `tool` decorator, candidates
   and plane rendering; tools live in one module per topic (`tasks`, `segmentation`, `labels`, `drawing`,
-  `learning`, `critics`, `recipes`); `web` is the read-only web view; `app` is the entry point.
+  `learning`, `critics`, `recipes`, `datasets`); `web` is the read-only web view; `app` is the entry point.
 - `src/autonator/preview/`: preview renderer, one module per data family.
 - `docs/tools.md` is generated: run `python scripts/tool_reference.py` after changing any tool's name,
   signature or docstring (a test fails otherwise).

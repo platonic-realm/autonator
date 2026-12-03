@@ -43,7 +43,11 @@ becomes the Method section of the report.
   each with axes and pixel size. Convert anything else yourself (MRC, HDF5, SVS, NIfTI, videos, ...) with your
   own code. Time-lapse data goes in as a stack with time as the first axis, given the axis letter "z"
   (e.g. axes "zyx"); views across it are then frames, and `propagate` follows an object over time.
-- `create_task` per image or volume, with classes {name: value}. Bring the samples in with `import_labels`
+- Make one dataset per delivered dataset first, named as its output folder: `dataset_create`. Then
+  `create_task` per image or volume with `dataset=` that name, and classes {name: value} (tasks made earlier
+  join with `dataset_attach`). Every edit and export of these tasks is then stamped with the dataset, its
+  toolset version and the tool, which is what lets a release say exactly how it was made. Bring the samples in
+  with `import_labels`
   (offsets in voxels; `scale` for coarser labels; the instances layer for object masks).
 - If the user or the dataset provides object masks at another resolution, check their alignment against the
   samples before using them (search offsets and axis orders; measure overlap).
@@ -97,12 +101,21 @@ becomes the Method section of the report.
 
 ## 9. Grow the tool set
 - When a pipeline works, save it with `save_recipe` (tagged with the image family, e.g. "H&E", "EM",
-  "confocal"), so the next dataset of the same family starts from it. A recipe chains existing tools with
+  "confocal"; with `dataset=` if it only makes sense for this dataset), so the next dataset of the same family
+  starts from it. A recipe chains existing tools with
   parameters; it appears as a new tool `recipe_<name>` (clients that do not refresh their tool list use
   `list_recipes` and `run_recipe`); `remove_recipe` retires it.
 - Code tools (a Python function with a test, registered after the test passes) are planned but not yet in the
   server. Until then, keep helper code you write (format converters, metrics, preview extras) next to the
   dataset's report and describe it under "Tools made".
+
+- Record the key parameters of the method (thresholds, widths, model names) with `dataset_params`.
+- The dataset's toolset (`toolset_show`) is the versioned record of its tools: server and instruction-file
+  versions, the recipes and code tools available to it and the models of its tasks, each with a hash, and the
+  parameters. Adding, changing or removing any of these makes the next edit or export cut a new version on its
+  own (note "auto: <what changed>"), so nothing is ever stamped with an outdated toolset. Cut one yourself with
+  `toolset_cut` and a note at the points that matter: when the method is frozen for a blind check, before a
+  full run over the dataset, before a release. `toolset_diff` shows what changed between two versions.
 
 ## 10. Deliver
 - Export (`export_labels`, `export_objects`, `shape_save`) and convert to the dataset's format with your own
@@ -113,6 +126,11 @@ becomes the Method section of the report.
   images), or your own code following the same minimum views; record the seed.
 - Make it a release: `<dataset name>/v<N>/` with `version.json` (`docs/standards/versioning.md`); never change
   an earlier release. Put `<dataset name> v<N>` in every preview title and report heading.
+- Every release names its toolset: call `release_record` with the dataset, the release number and the release
+  folder; it records the toolset version in force and writes it into `version.json` as `"toolset"`. Name the
+  toolset version in the report's Method section too. Export provenance (`<path>.provenance.json` next to label
+  exports, inside npz and JSON exports) says which toolset made each file; a file made under an older toolset
+  than the release's is a sign to re-export.
 
 ## Feedback
 Reviewers leave free-form notes in `feedback/<date>_<dataset name>_v<N>/<item id>/`
@@ -122,7 +140,8 @@ rules in the next release's report and name the round in its `version.json`. Ite
 longer unseen: leave them out of blind scores, or say they were seen.
 
 ## Blind checks
-Numbers you report as a result must be blind: the method is frozen first (code, parameters, models, recipes),
+Numbers you report as a result must be blind: the method is frozen first (code, parameters, models, recipes;
+cut a toolset with `toolset_cut` and name it in the report),
 then scored once on data never looked at, never scored before and never used for tuning. Keep held-out ground
 truth out of your context until then: do not open, view or import it. Everything measured while developing the
 method (held-out samples from step 6, pilot runs) is reported separately and marked as not blind. If a blind
