@@ -35,7 +35,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/autonator"]
+packages = ["src/autonator", "src/autonator_lab"]
 
 [tool.ruff]
 line-length = 120
@@ -43,6 +43,13 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# The lab's dataset code is kept as it ran to make the annotations (only imports and paths changed), compact
+# style included; its sibling helpers are loaded with exec, so their names look undefined to the linter.
+"scripts/*/*.py" = ["E401", "E402", "E701", "E702", "E731", "E741", "F821", "F841"]
+"scripts/build_views.py" = ["E401", "E402", "E701", "E702", "E731", "E741", "F841"]
+"src/autonator_lab/**/*.py" = ["E401", "E402", "E701", "E702", "E731", "E741", "F841"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

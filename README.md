@@ -90,3 +90,7 @@ python scripts/tool_reference.py      # after changing a tool's signature or doc
 - `lab`: `main` plus what was built while annotating a lab's datasets (corneal flatmounts, glomerular basement
   membrane, mitochondrial cristae, cell tracking, H&E nuclei and tumour regions): dataset tools, recipes, briefs
   and reports, and the paper. Data, models and results are not in git.
+
+On this branch (`lab`): per-dataset pipelines in `scripts/<dataset name>/`, the Histo-Miner toolkit in
+`src/autonator_lab/histo_miner/`, the lab's data locations in `src/autonator_lab/paths.py`, and per-dataset
+briefs, reports and protocols in [docs/datasets/](docs/datasets/README.md).
