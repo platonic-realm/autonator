@@ -73,7 +73,7 @@ repository: the MCP server and an instruction file (`instructions.md`) that the 
   with annotations in the dataset's format, a manifest and a report (`standards/output.md`), and a seeded random
   preview with fixed minimum views per data family (`standards/preview.md`).
 - **Two published versions.** `main` (raw): the generic server, the instruction file, the standards and the
-  preview renderer, without dataset-specific parts. `lab`: the same plus the dataset tools (recipes, code
+  preview renderer, without dataset-specific parts. `bozeklab`: the same plus the dataset tools (recipes, code
   tools, family notes, per-dataset briefs and reports) built while annotating a lab's datasets.
 
 ## Layout of the server
