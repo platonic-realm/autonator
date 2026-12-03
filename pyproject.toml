@@ -1,0 +1,49 @@
+[project]
+name = "autonator"
+version = "0.1.0"
+description = "MCP tool server for agent-driven bio-image annotation: SAM-family segmentation, editable shapes, fine-tuning, critic rounds and previews"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+  "mcp>=2.3",
+  "starlette",
+  "uvicorn",
+  "numpy",
+  "scipy",
+  "scikit-image",
+  "pillow",
+  "zarr>=3",
+  "tifffile",
+]
+
+[project.optional-dependencies]
+# SAM 2.1 and SAM 3 through transformers; also needed for train_head, train_model and apply_model
+sam = ["torch", "transformers>=5"]
+# Cellpose-SAM instances (the `cellpose` tool)
+cellpose = ["cellpose>=4"]
+# MP4 videos in time-lapse previews (without it the preview writes an animated GIF)
+preview = ["opencv-python-headless"]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+autonator-server = "autonator.server.app:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autonator"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
