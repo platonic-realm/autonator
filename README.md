@@ -58,13 +58,16 @@ described in [docs/tools.md](docs/tools.md). For a quick check without a harness
 - **Versions**: each delivery is an immutable release `<dataset name>/v<N>/` with `version.json` (parent,
   changes, feedback used, server and instruction versions, annotating model, checksums); the server is tagged
   with semantic versions. [docs/standards/versioning.md](docs/standards/versioning.md)
+- **Toolsets**: tasks are grouped into datasets; per dataset the server keeps numbered, immutable toolsets
+  (versions, recipes, models and parameters, with hashes), stamps every edit and export with dataset, toolset
+  and tool, and `release_record` writes the toolset into each release's `version.json`.
 - **Feedback**: free-form notes in `feedback/<date>_<dataset name>_v<N>/<item id>/`; the agent answers in
   `response.md` and turns notes into dataset-wide rules. [docs/standards/feedback.md](docs/standards/feedback.md)
 
 ## Repository layout
 
 ```
-src/autonator/            store (tasks, labels, undo), render (views), shapes (editable outlines),
+src/autonator/            store (tasks, labels, undo), datasets (toolsets, provenance), render (views), shapes,
                           models (segmentation backends), learn and finetune (training)
 src/autonator/server/     the MCP server: core, one module per group of tools, web view
 src/autonator/preview/    preview renderer per data family

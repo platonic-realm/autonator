@@ -19,31 +19,35 @@ def list_tasks() -> str:
     for n in store().names():
         t = get_task(n)
         out.append(f"{n}: shape {dict(zip(t.spatial, t.shape))}, pixel size {t.spec.pixel_size} {t.spec.unit}, "
-                   f"classes {t.spec.classes}")
+                   f"classes {t.spec.classes}" + (f", dataset {t.spec.dataset}" if t.spec.dataset else ""))
     return "\n".join(out) or "no tasks"
 
 
 @tool
 def create_task(name: str, image: str, axes: str, pixel_size: list[float], unit: str = "nm", key: str | None = None,
-                classes: dict[str, int] | None = None, critic_views: list[str] | None = None, notes: str = "") -> str:
+                classes: dict[str, int] | None = None, critic_views: list[str] | None = None, notes: str = "",
+                dataset: str | None = None) -> str:
     """Create a task for one image (2D or 3D). image: path on the server of a zarr array/group, tif/tiff,
     png/jpg or npy/npz file (key selects an array in a zarr group or npz). axes: letters of the stored array
     from z, y, x, c (channels), e.g. "zyx", "yx", "yxc". pixel_size: per spatial axis in axes order.
     classes: {name: value}, values 1..65535 (0 is background). critic_views: planes critics see ("xy",
-    optionally "xz", "yz"). Labels start empty."""
+    optionally "xz", "yz"). dataset: the dataset (made with dataset_create) the task belongs to; its edits and
+    exports are then stamped with the dataset's toolset version. Labels start empty."""
     t = store().create(TaskSpec(name=name, image=image, axes=axes, pixel_size=pixel_size, unit=unit, key=key,
-                              classes=classes or {}, critic_views=critic_views or ["xy"], notes=notes))
-    return f"task {name}: spatial axes {t.spatial}, shape {t.shape}, channels {t.channels}"
+                              classes=classes or {}, critic_views=critic_views or ["xy"], notes=notes,
+                              dataset=dataset))
+    where = f", dataset {dataset}" if dataset else ""
+    return f"task {name}: spatial axes {t.spatial}, shape {t.shape}, channels {t.channels}{where}"
 
 
 @tool
 def task_info(task: str) -> str:
-    """Shape, pixel size, classes, notes, edit count and settings of a task."""
+    """Shape, pixel size, classes, notes, dataset, edit count and settings of a task."""
     t = get_task(task)
     eds = t.edits()
     return json.dumps({"spatial_axes": t.spatial, "shape": t.shape, "channels": t.channels,
                        "pixel_size": t.spec.pixel_size, "unit": t.spec.unit, "classes": t.spec.classes,
-                       "critic_views": t.spec.critic_views, "notes": t.spec.notes,
+                       "critic_views": t.spec.critic_views, "notes": t.spec.notes, "dataset": t.spec.dataset,
                        "edits": len(eds), "undone": sum(1 for e in eds if e.get("undone")),
                        "instances": len(t.objects())}, indent=1)
 

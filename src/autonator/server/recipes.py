@@ -72,23 +72,29 @@ def _register_recipe(rec: dict):
         mcp.remove_tool(name)
     except Exception:
         pass
-    mcp.add_tool(logged(fn), name=name, description=f"[recipe, family {rec.get('family', '-')}] {rec['description']}"
+    scope = f", dataset {rec['dataset']}" if rec.get("dataset") else ""
+    mcp.add_tool(logged(fn), name=name, description=f"[recipe, family {rec.get('family', '-')}{scope}] {rec['description']}"
                  f"\nParameters (pass as args): {pdoc}")
 
 
 @mcp.tool()
 async def save_recipe(name: str, description: str, steps: list[dict], params: dict[str, dict] | None = None,
-                      family: str = "", ctx: Context | None = None) -> str:
+                      family: str = "", dataset: str | None = None, ctx: Context | None = None) -> str:
     """Save a working pipeline as a new tool named recipe_<name>. steps: [{"tool": existing tool name, "args":
     {...}, "wait": true for background jobs (train_model, apply_model) to finish before the next step}].
     Arguments may refer to parameters as "{param}". params: {param: {"description", "default", "required"}}.
-    family: the image family it is meant for (e.g. "EM", "H&E"). Recipes can only call existing tools. The tool
-    persists across restarts; run it directly or with run_recipe."""
+    family: the image family it is meant for (e.g. "EM", "H&E"). dataset: the dataset it is made for (it then
+    belongs to that dataset's toolset only); None: available to every dataset, part of each one's toolset.
+    Saving or changing a recipe changes the toolsets it belongs to: the next edit there cuts a new version.
+    Recipes can only call existing tools. The tool persists across restarts; run it directly or with
+    run_recipe."""
+    if dataset is not None:
+        store().datasets.info(dataset)
     for st in steps:
         if st.get("tool") not in TOOLS or st["tool"].startswith(("save_recipe", "recipe_")):
             raise ValueError(f"unknown or not allowed tool {st.get('tool')!r}")
     rec = {"name": name, "description": description, "steps": steps, "params": params or {}, "family": family,
-           "saved": time.time()}
+           "dataset": dataset, "saved": time.time()}
     (_recipe_dir() / f"{name}.json").write_text(json.dumps(rec, indent=1))
     _register_recipe(rec)
     if ctx is not None:
@@ -115,14 +121,19 @@ async def remove_recipe(name: str, ctx: Context | None = None) -> str:
 
 
 @tool
-def list_recipes(family: str | None = None) -> str:
-    """Saved recipes with their parameters (for clients that do not refresh their tool list, use run_recipe)."""
+def list_recipes(family: str | None = None, dataset: str | None = None) -> str:
+    """Saved recipes with their parameters (for clients that do not refresh their tool list, use run_recipe).
+    family: only this image family; dataset: only recipes available to this dataset (its own and those of no
+    dataset)."""
     out = []
     for p in sorted(_recipe_dir().glob("*.json")):
         r = json.loads(p.read_text())
         if family and r.get("family") != family:
             continue
-        out.append(f"{r['name']} [{r.get('family', '-')}]: {r['description']} | params {list(r.get('params', {}))} | "
+        if dataset and r.get("dataset") not in (None, "", dataset):
+            continue
+        scope = f", dataset {r['dataset']}" if r.get("dataset") else ""
+        out.append(f"{r['name']} [{r.get('family', '-')}{scope}]: {r['description']} | params {list(r.get('params', {}))} | "
                    f"steps {[st['tool'] for st in r['steps']]}")
     return "\n".join(out) or "no recipes"
 

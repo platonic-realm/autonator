@@ -3,7 +3,6 @@ models (train_model, apply_model). Training and applying run as background jobs.
 from __future__ import annotations
 
 import json
-import threading
 import time
 import traceback
 
@@ -12,7 +11,7 @@ from scipy import ndimage
 
 from autonator import models, render
 from autonator.server.core import (CANDIDATES, JOBS, candidate_on_plane, candidate_view, get_task, locate_plane,
-                                   new_candidate, next_job_id, tool)
+                                   new_candidate, next_job_id, start_job, tool)
 
 
 def _training_tiles(t, regions, axis, class_names, ignore_class, margin, per_region, rng):
@@ -94,7 +93,7 @@ def train_head(task: str, name: str, class_names: list[str], regions: list[list[
         except Exception as e:
             JOBS[jid].update(state="failed", error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-1500:])
 
-    threading.Thread(target=run, daemon=True).start()
+    start_job(run)
     return f"training job {jid} started (model {name!r}); poll job_status({jid})"
 
 
@@ -177,7 +176,7 @@ def train_model(task: str, name: str, class_names: list[str], regions: list[list
         except Exception as e:
             JOBS[jid].update(state="failed", error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-1500:])
 
-    threading.Thread(target=run, daemon=True).start()
+    start_job(run)
     return f"training job {jid} started ({kind}, model {name!r}); poll job_status({jid})"
 
 
@@ -274,7 +273,7 @@ def apply_model(task: str, name: str | list[str], class_name: str, axis: str | N
         except Exception as e:
             JOBS[jid].update(state="failed", error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-1500:])
 
-    threading.Thread(target=run, daemon=True).start()
+    start_job(run)
     return f"job {jid}: {len(work)} {'objects' if boxes is None else 'boxes'}; poll job_status({jid})"
 
 

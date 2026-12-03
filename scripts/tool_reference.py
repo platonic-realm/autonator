@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "src" / "autonator" / "server"
 TARGET = ROOT / "docs" / "tools.md"
-MODULES = ["tasks", "segmentation", "labels", "drawing", "learning", "critics", "recipes"]
+MODULES = ["tasks", "segmentation", "labels", "drawing", "learning", "critics", "recipes", "datasets"]
 HIDDEN_PARAMS = {"ctx"}  # filled in by the MCP SDK, not by the client
 
 

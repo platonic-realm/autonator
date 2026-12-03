@@ -7,9 +7,11 @@ across one axis at one index; the plane's rows and columns are the two remaining
 """
 from __future__ import annotations
 
+import contextvars
 import functools
 import itertools
 import json
+import threading
 import time
 import traceback
 from dataclasses import dataclass
@@ -20,6 +22,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from autonator import render
+from autonator.datasets import current_tool, tool_call
 from autonator.store import Store, Task
 
 INSTRUCTIONS = """Annotation tools for bio-images (2D images and 3D volumes). Create a task for an image, define
@@ -34,7 +37,9 @@ texture borders; name sections by corner numbers, which do not shift), `shape_co
 `undo` reverts edits. `critic_sample` and
 `critic_score` support independent quality rounds. `train_head` fine-tunes a per-pixel head on SAM 2
 features from labels in the task; `predict_head` applies it. Coordinates are absolute voxel indices; regions are
-[row0, col0, row1, col1] and points [row, col] in the plane shown by `view`."""
+[row0, col0, row1, col1] and points [row, col] in the plane shown by `view`. Group the tasks of one dataset
+with `dataset_create` (or `create_task(dataset=...)`): every edit and export is then stamped with the dataset's
+toolset version (`toolset_cut`, `toolset_diff`), and `release_record` names the toolset that made a release."""
 
 mcp = MCPServer("autonator", instructions=INSTRUCTIONS)
 
@@ -78,34 +83,57 @@ def next_job_id() -> int:
     return next(_job_ids)
 
 
+def start_job(run) -> None:
+    """Run `run` in a background thread that knows the tool that started it, so its edits are stamped with it."""
+    threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True).start()
+
+
 # ---------------------------------------------------------------- logging (feeds the web view)
 def logged(fn):
     @functools.wraps(fn)
     def wrap(*a, **kw):
         t0 = time.time()
         rec = {"id": next(_log_ids), "time": t0, "tool": fn.__name__, "args": _short(kw)}
-        try:
-            out = fn(*a, **kw)
-            items = out if isinstance(out, list) else [out]
-            rec["text"] = "\n".join(str(x) for x in items if isinstance(x, str))[:4000]
-            imgs = []
-            for k, x in enumerate(x for x in items if isinstance(x, Image)):
-                p = STATE.log_dir / "img" / f"{rec['id']:06d}_{k}.jpg"
-                p.write_bytes(x.data)
-                imgs.append(p.name)
-            rec["images"] = imgs
-            return out
-        except Exception as e:
-            rec["error"] = f"{type(e).__name__}: {e}"
-            rec["trace"] = traceback.format_exc()[-2000:]
-            # the SDK hides the text of anything but ToolError; the agent needs it to correct its call
-            raise ToolError(rec["error"]) from e
-        finally:
-            rec["seconds"] = round(time.time() - t0, 2)
-            if STATE.log_dir is not None:
-                with open(STATE.log_dir / "calls.jsonl", "a") as f:
-                    f.write(json.dumps(rec) + "\n")
+        with tool_call(fn.__name__) as call:
+            try:
+                out = fn(*a, **kw)
+                items = out if isinstance(out, list) else [out]
+                rec["text"] = "\n".join(str(x) for x in items if isinstance(x, str))[:4000]
+                imgs = []
+                for k, x in enumerate(x for x in items if isinstance(x, Image)):
+                    p = STATE.log_dir / "img" / f"{rec['id']:06d}_{k}.jpg"
+                    p.write_bytes(x.data)
+                    imgs.append(p.name)
+                rec["images"] = imgs
+                return out
+            except Exception as e:
+                rec["error"] = f"{type(e).__name__}: {e}"
+                rec["trace"] = traceback.format_exc()[-2000:]
+                # the SDK hides the text of anything but ToolError; the agent needs it to correct its call
+                raise ToolError(rec["error"]) from e
+            finally:
+                rec["seconds"] = round(time.time() - t0, 2)
+                rec.update(_call_provenance(call, kw))
+                if STATE.log_dir is not None:
+                    with open(STATE.log_dir / "calls.jsonl", "a") as f:
+                        f.write(json.dumps(rec) + "\n")
     return wrap
+
+
+def _call_provenance(call: dict, kw: dict) -> dict:
+    """Dataset and toolset of a logged call, for filtering the activity log: the stamp of what it wrote, else
+    the dataset named by its arguments and that dataset's newest toolset."""
+    if call["dataset"] is not None:
+        return {"dataset": call["dataset"], "toolset": call["toolset"]}
+    if STATE.store is None:
+        return {"dataset": None, "toolset": None}
+    dataset = kw.get("dataset") if isinstance(kw.get("dataset"), str) else None
+    try:
+        if dataset is None and isinstance(kw.get("task"), str):
+            dataset = STATE.store.get(kw["task"]).spec.dataset
+        return {"dataset": dataset, "toolset": STATE.store.datasets.latest(dataset) if dataset else None}
+    except Exception:  # an unknown task or dataset: the call itself reports that error
+        return {"dataset": dataset, "toolset": None}
 
 
 def _short(kw):
@@ -179,7 +207,7 @@ def new_candidate(task: Task, kind, box, mask, score=None, note="", labels=None)
     """kind "plane" (box selects one plane) or "volume"; labels: optional instance labels inside the mask."""
     cid = next(_candidate_ids)
     CANDIDATES[cid] = {"task": task.spec.name, "kind": kind, "box": box, "mask": mask, "score": score, "note": note,
-                       "labels": labels, "time": time.time()}
+                       "labels": labels, "time": time.time(), "tool": current_tool()}
     for old in sorted(CANDIDATES)[:-200]:  # keep memory bounded
         CANDIDATES.pop(old)
     return cid

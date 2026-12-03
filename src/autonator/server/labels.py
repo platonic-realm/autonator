@@ -1,6 +1,7 @@
 """Writing labels: accepting candidates, drawing polygons and lines, erasing, undo, importing and exporting."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -21,19 +22,22 @@ def accept(task: str, candidate: int, class_name: str, mode: str = "paint", inst
     if c["task"] != task:
         raise ValueError(f"candidate {candidate} belongs to task {c['task']}")
     v = t.class_value(class_name)
-    rec = t.apply("semantic", c["box"], c["mask"], v, mode, f"candidate {candidate}: {c['note']}")
+    source = {"candidate": candidate, "made_by": c.get("tool")}  # the tool that made the mask, not just accept
+    rec = t.apply("semantic", c["box"], c["mask"], v, mode, f"candidate {candidate}: {c['note']}", source=source)
     msg = f"edit {rec['edit']}: {rec['changed_voxels']} voxels {mode} as {class_name}"
     if instance and mode != "erase":
         objs = t.objects()
         k = max(objs, default=0) + 1
         if c.get("labels") is None:
-            r2 = t.apply("instances", c["box"], c["mask"], k, "fill", f"instance {k} from candidate {candidate}")
+            r2 = t.apply("instances", c["box"], c["mask"], k, "fill", f"instance {k} from candidate {candidate}",
+                         source=source)
             objs[k] = class_name
             msg += f"; instance {k} (edit {r2['edit']})"
         else:
             ids, values = _renumber(c["labels"], k)
             r2 = t.apply("instances", c["box"], values > 0, 0, "fill",
-                         f"instances {k}..{k + len(ids) - 1} from candidate {candidate}", values=values)
+                         f"instances {k}..{k + len(ids) - 1} from candidate {candidate}", values=values,
+                         source=source)
             objs.update({k + i: class_name for i in range(len(ids))})
             msg += f"; instances {k}..{k + len(ids) - 1} (edit {r2['edit']})"
         t.write_objects(objs)
@@ -171,7 +175,8 @@ def import_labels(task: str, path: str, class_map: dict[str, str] | None = None,
         if layer == "instances":
             m = part > 0
             if m.any():
-                rec = t.apply("instances", box, m, 0, "paint", f"import {Path(path).name}", values=part)
+                rec = t.apply("instances", box, m, 0, "paint", f"import {Path(path).name}", values=part,
+                              source={"file": str(path)})
                 changed += rec["changed_voxels"]
                 for v in np.unique(part[m]):
                     w = np.argwhere(part == v)
@@ -184,7 +189,8 @@ def import_labels(task: str, path: str, class_map: dict[str, str] | None = None,
             for val, cv in vals.items():
                 m = part == val
                 if m.any():
-                    changed += t.apply("semantic", box, m, cv, mode, f"import {Path(path).name} {val}")["changed_voxels"]
+                    changed += t.apply("semantic", box, m, cv, mode, f"import {Path(path).name} {val}",
+                                       source={"file": str(path), "value": val})["changed_voxels"]
     if layer == "instances":
         objs = t.objects()
         objs.update({k: instance_class for k in bboxes})
@@ -200,7 +206,8 @@ def import_labels(task: str, path: str, class_map: dict[str, str] | None = None,
 def export_labels(task: str, path: str, region: list[list[int]] | None = None, layer: str = "semantic",
                   fmt: str = "npy") -> str:
     """Write labels (whole task, or a box [[start, stop] per spatial axis]) to path in npy, tif or zarr. The
-    agent converts these to the user's format itself."""
+    agent converts these to the user's format itself. Writes the provenance (dataset, toolset, tool, task, layer,
+    newest edit, box) next to it as <path>.provenance.json, and also into the attributes of a zarr export."""
     t = get_task(task)
     arr = t.semantic if layer == "semantic" else t.instances
     box = tuple(slice(a, b) for a, b in region) if region else tuple(slice(0, n) for n in t.shape)
@@ -218,8 +225,20 @@ def export_labels(task: str, path: str, region: list[list[int]] | None = None, l
         z[:] = a
     else:
         raise ValueError("fmt: npy, tif, zarr")
+    prov = {**t.export_provenance(layer), "box": [[s.start, s.stop] for s in box]}
+    if fmt == "zarr":
+        z.attrs["provenance"] = prov
+    side = write_provenance(p, prov)
     vals, cnt = np.unique(a, return_counts=True)
-    return f"wrote {p} shape {a.shape} {a.dtype}; values {dict(zip(vals.tolist(), cnt.tolist()))}"
+    return (f"wrote {p} shape {a.shape} {a.dtype}; values {dict(zip(vals.tolist(), cnt.tolist()))}; "
+            f"provenance {side.name} (dataset {prov['dataset']}, toolset {prov['toolset']})")
+
+
+def write_provenance(path: Path, prov: dict) -> Path:
+    """The sidecar <path>.provenance.json, for formats that cannot carry it themselves."""
+    side = Path(f"{path}.provenance.json")
+    side.write_text(json.dumps(prov, indent=1))
+    return side
 
 
 @tool
@@ -228,7 +247,8 @@ def export_objects(task: str, folder: str, class_map: dict[str, int], objects: l
     """One npz per object (key "labels": the semantic labels in the object's box, values remapped with class_map
     {class name: value}, other classes 0; key "start": the box start in task voxels plus `origin`, e.g. the
     task's position in a larger volume). With background_outside_object, labels farther than margin from the
-    object are cleared (so neighbouring objects do not leak in). The agent renames or converts these files into
+    object are cleared (so neighbouring objects do not leak in). Each npz also holds key "provenance": a JSON
+    string with dataset, toolset, tool, task and newest edit. The agent renames or converts these files into
     the user's format. Runs synchronously; fine for hundreds of objects of moderate size."""
     t = get_task(task)
     bb = t.bboxes()
@@ -237,6 +257,7 @@ def export_objects(task: str, folder: str, class_map: dict[str, int], objects: l
     out.mkdir(parents=True, exist_ok=True)
     org = np.array(origin or [0] * len(t.shape))
     remap = {t.class_value(k): int(v) for k, v in class_map.items()}
+    prov = np.array(json.dumps(t.export_provenance("semantic")))
     for oid in ids:
         b0, b1 = bb[oid]
         box = tuple(slice(max(0, a - margin), min(n, b + margin)) for a, b, n in zip(b0, b1, t.shape))
@@ -249,5 +270,5 @@ def export_objects(task: str, folder: str, class_map: dict[str, int], objects: l
             near = ndimage.binary_dilation(om, iterations=margin)
             lab[~near] = 0
         np.savez_compressed(out / f"object{oid}.npz", labels=lab,
-                            start=np.array([s.start for s in box]) + org)
+                            start=np.array([s.start for s in box]) + org, provenance=prov)
     return f"wrote {len(ids)} files to {out}"

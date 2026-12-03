@@ -501,7 +501,7 @@ def shape_accept(task: str, shape: int, class_name: str, mode: str = "paint") ->
     axis, index = s.get("axis"), s.get("index")
     axes, pb, reg = locate_plane(t, axis, index, list(shapes.bbox(s, 2)))
     mask = shapes.raster(s, reg)
-    rec = t.apply("semantic", pb, mask, t.class_value(class_name), mode, f"shape {shape}")
+    rec = t.apply("semantic", pb, mask, t.class_value(class_name), mode, f"shape {shape}", source={"shape": shape})
     s["accepted"] = {"class": class_name, "mode": mode, "edit": rec["edit"]}
     shapes.put(t.root, s, keep_history=False)
     return f"edit {rec['edit']}: {rec['changed_voxels']} voxels {mode} as {class_name} from shape {shape}"
@@ -544,12 +544,13 @@ def shape_delete(task: str, ids: list[int]) -> str:
 @tool
 def shape_save(task: str, shape: int, path: str, step: float = 2.0) -> str:
     """Write the shape as JSON to `path`: {"kind", "axis", "index", "points": control points, "curve": the drawn
-    curve sampled every `step` px}, [row, col] in absolute voxels. Converting to a dataset's own format (e.g.
-    LabelMe, which uses [x, y]) is the caller's job."""
+    curve sampled every `step` px, "provenance": dataset, toolset, tool and task}, [row, col] in absolute voxels.
+    Converting to a dataset's own format (e.g. LabelMe, which uses [x, y]) is the caller's job."""
     t = get_task(task)
     s = shapes.get(t.root, shape)
     out = {"kind": s["kind"], "axis": s.get("axis"), "index": s.get("index"), "smooth": s.get("smooth"),
-           "points": s["points"], "curve": np.round(shapes.curve(s, step), 2).tolist()}
+           "points": s["points"], "curve": np.round(shapes.curve(s, step), 2).tolist(),
+           "provenance": {**t.provenance(), "task": t.spec.name, "shape": shape}}
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(out))
     return f"shape {shape} written to {path} ({len(out['curve'])} curve points)"

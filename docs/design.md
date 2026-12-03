@@ -45,8 +45,9 @@ repository: the MCP server and an instruction file (`instructions.md`) that the 
   reason; the annotator fixes them; the next round draws a new sample. The server stores rubrics, samples,
   scores and reasons; the web view shows the score history.
 - **Web view (read-only).** Tasks with critic scores over rounds; an image viewer (2D and 3D, any axis, overlays
-  per layer); the activity log (every tool call, arguments, returned images, duration); critic samples with
-  scores and reasons. No editing in the browser.
+  per layer); the activity log (every tool call, arguments, returned images, duration; filters by dataset,
+  toolset and tool); datasets with their toolset versions (each with the diff to the previous), releases (with
+  the toolset that made each) and tasks; critic samples with scores and reasons. No editing in the browser.
 - **Tools the agent adds.** The server's tool list changes at run time (MCP `tools/list_changed`).
   (1) Recipes (implemented): named compositions of existing tools with parameters and defaults, saved as JSON
   when the agent has found a working pipeline, registered as real tools; they can only call existing tools.
@@ -54,6 +55,20 @@ repository: the MCP server and an instruction file (`instructions.md`) that the 
   the test passes in a separate process; the code is stored for review and versioning. Both persist, load at
   startup and are tagged with the image family; `remove_*` retires them. Fallback for clients that do not
   refresh their tool list: `list_recipes` and `run_recipe`.
+- **Datasets and toolset versions.** The server knows datasets: named groups of tasks (a task belongs to at most
+  one; tasks outside any dataset keep working, stamped with dataset null). Per dataset it keeps numbered,
+  immutable toolsets: server version and git commit, instruction-file version, the recipes and code tools
+  available to the dataset (its own and those of no dataset) with a sha256 of each definition, the models
+  trained in its tasks with a sha256 of their weights, and key parameters the agent records. `toolset_cut`
+  snapshots the state; when it differs from the newest toolset, the next stamped edit or export cuts a version
+  automatically with the note "auto: <what changed>" (chosen over refusing the edit, so nothing is ever
+  unstamped and the agent is never blocked). Every edit record, accepted candidate (with the tool that made
+  it), shape accept, import and export carries {dataset, toolset, tool}; exports write a
+  `<path>.provenance.json` sidecar or embed it where the format allows. `release_record` registers a delivered
+  release with its toolset and writes the toolset into the release's `version.json`. Stored under
+  `<tasks folder>/_datasets/<name>/` (`dataset.json`, `toolset_v<N>.json`, `releases.json`); code tools,
+  once implemented, are saved as JSON definitions in `<tasks folder>/_code_tools/` like recipes, and are part
+  of toolsets from then on.
 - **Input, output and preview standards.** A fixed brief (`standards/brief.md`), one output folder per dataset
   with annotations in the dataset's format, a manifest and a report (`standards/output.md`), and a seeded random
   preview with fixed minimum views per data family (`standards/preview.md`).
@@ -63,10 +78,11 @@ repository: the MCP server and an instruction file (`instructions.md`) that the 
 
 ## Layout of the server
 `src/autonator/` holds the parts that do not depend on MCP: `store` (tasks, label layers, edits and undo),
+`datasets` (datasets, toolsets, provenance stamps, releases),
 `render` (views), `shapes` (editable shapes), `models` (segmentation backends), `learn` and `finetune`
 (training). `src/autonator/server/` is the MCP layer: `core` (server object, state, logging, candidates, plane
 rendering) and one module per topic of tools (`tasks`, `segmentation`, `labels`, `drawing`, `learning`,
-`critics`, `recipes`) plus `web`. `src/autonator/preview/` is the preview renderer.
+`critics`, `recipes`, `datasets`) plus `web`. `src/autonator/preview/` is the preview renderer.
 
 ## Open
 - Code tools (see above).
