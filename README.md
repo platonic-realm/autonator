@@ -55,6 +55,11 @@ described in [docs/tools.md](docs/tools.md). For a quick check without a harness
   referenced by path. [docs/standards/output.md](docs/standards/output.md)
 - **Preview**: a seeded random sample with fixed minimum views per data family (2D; 3D volume; time-lapse; very
   large images), drawn by `python -m autonator.preview`. [docs/standards/preview.md](docs/standards/preview.md)
+- **Versions**: each delivery is an immutable release `<dataset name>/v<N>/` with `version.json` (parent,
+  changes, feedback used, server and instruction versions, annotating model, checksums); the server is tagged
+  with semantic versions. [docs/standards/versioning.md](docs/standards/versioning.md)
+- **Feedback**: free-form notes in `feedback/<date>_<dataset name>_v<N>/<item id>/`; the agent answers in
+  `response.md` and turns notes into dataset-wide rules. [docs/standards/feedback.md](docs/standards/feedback.md)
 
 ## Repository layout
 
@@ -64,7 +69,7 @@ src/autonator/            store (tasks, labels, undo), render (views), shapes (e
 src/autonator/server/     the MCP server: core, one module per group of tools, web view
 src/autonator/preview/    preview renderer per data family
 docs/                     instructions.md (for the annotating agent), tools.md (tool reference), design.md,
-                          standards/ (brief, output, preview)
+                          standards/ (brief, output, preview, feedback, versioning)
 deploy/                   running the server, Slurm batch script
 scripts/                  mcp_call.py (a minimal client), mcp_tunnel.sh, tool_reference.py
 tests/                    pytest; no GPU or model weights needed

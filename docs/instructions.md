@@ -111,6 +111,15 @@ becomes the Method section of the report.
   fixed sections of `docs/standards/output.md`; copy `brief.md` in as received.
 - Make the preview: `python -m autonator.preview` for the four families (2D, 3D volume, time-lapse, very large
   images), or your own code following the same minimum views; record the seed.
+- Make it a release: `<dataset name>/v<N>/` with `version.json` (`docs/standards/versioning.md`); never change
+  an earlier release. Put `<dataset name> v<N>` in every preview title and report heading.
+
+## Feedback
+Reviewers leave free-form notes in `feedback/<date>_<dataset name>_v<N>/<item id>/`
+(`docs/standards/feedback.md`). Read every note and image; answer in `response.md` per item (what you
+understood, what you change); turn notes into rules for the whole dataset, not single-item patches; record the
+rules in the next release's report and name the round in its `version.json`. Items that were reviewed are no
+longer unseen: leave them out of blind scores, or say they were seen.
 
 ## Blind checks
 Numbers you report as a result must be blind: the method is frozen first (code, parameters, models, recipes),

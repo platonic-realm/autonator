@@ -1,9 +1,12 @@
 # Output standard: one folder per dataset
 
-The annotating agent delivers one folder per dataset:
+The annotating agent delivers one folder per dataset, named after the dataset (its own published name where it
+has one, e.g. `histo-miner`), holding one immutable folder per release:
 
 ```
-<dataset>/
+<dataset name>/
+  latest -> v<N>    the newest release
+  v<N>/             one immutable release (see versioning.md); inside it:
   brief.md          the brief as received (unchanged)
   annotations/      the annotations, in the dataset's own format (as the samples, or as the brief's Output asks)
   preview/          a random sample drawn for checking by eye (see preview.md), with index.html and the seed
